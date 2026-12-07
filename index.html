@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Limit Calc">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Option limit calculator</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de;
+    --card: #f6f8fa; --accent: #1a7f37; --btn: #eaeef2; --btn-on: #1f6feb; --btn-on-fg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d;
+      --card: #161b22; --accent: #3fb950; --btn: #21262d; --btn-on: #2f81f7; --btn-on-fg: #ffffff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); background: var(--bg); color: var(--fg);
+    font: 18px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 460px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 0 0 6px; }
+  .field { margin-bottom: 14px; }
+  .money { position: relative; }
+  .money span { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  input {
+    width: 100%; font-size: 24px; padding: 12px 14px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--card); color: var(--fg);
+  }
+  .money input { padding-left: 30px; }
+  input:focus { outline: 2px solid var(--btn-on); outline-offset: 1px; }
+  .row2 { display: flex; gap: 12px; }
+  .row2 .field { flex: 1; }
+  button {
+    width: 100%; font-size: 18px; padding: 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--btn); color: var(--fg); cursor: pointer;
+  }
+  button[aria-pressed="true"] { background: var(--btn-on); color: var(--btn-on-fg); border-color: var(--btn-on); }
+  #customField[hidden] { display: none; }
+  .results { margin-top: 18px; display: grid; gap: 10px; }
+  .result {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line);
+  }
+  .result[hidden] { display: none; }
+  .result .tag { font-size: 18px; color: var(--muted); }
+  .result .price { font-size: 32px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .note { margin-top: 14px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Option limit calculator</h1>
+
+  <div class="row2">
+    <div class="field">
+      <label for="buy">Buy price</label>
+      <div class="money"><span>$</span>
+        <input id="buy" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" autofocus>
+      </div>
+    </div>
+    <div class="field" style="flex:0 0 38%">
+      <label for="cushion">Fee cushion</label>
+      <div class="money"><span>$</span>
+        <input id="cushion" type="text" inputmode="decimal" autocomplete="off" value="0.02">
+      </div>
+    </div>
+  </div>
+
+  <button id="customBtn" type="button" aria-pressed="false">Custom %</button>
+  <div class="field" id="customField" hidden style="margin-top:12px">
+    <label for="custom">Custom profit %</label>
+    <input id="custom" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 20">
+  </div>
+
+  <div class="results">
+    <div class="result"><span class="tag">+10%</span><span class="price" id="out10">—</span></div>
+    <div class="result"><span class="tag">+35%</span><span class="price" id="out35">—</span></div>
+    <div class="result" id="customRow" hidden>
+      <span class="tag" id="customTag">+?%</span><span class="price" id="outCustom">—</span>
+    </div>
+  </div>
+
+  <p class="note">Limit = buy × (1 + profit %) + fee cushion, rounded <b>up</b> to the next cent.</p>
+</main>
+
+<script id="calc-core">
+// Sell limit for an option bought at `buy`, targeting `pct` % profit plus a flat `cushion` per share,
+// rounded UP to the next cent. Integer cents / basis points avoid float errors (1.00 x 1.10 -> 1.10).
+// Returns the limit in dollars, or null when the inputs are not usable.
+function limitPrice(buy, pct, cushion) {
+  buy = Number(buy); pct = Number(pct); cushion = Number(cushion);
+  if (!isFinite(buy) || !isFinite(pct) || !isFinite(cushion)) return null;
+  if (buy <= 0 || pct < 0 || cushion < 0) return null;
+  var buyC = Math.round(buy * 100);
+  var bp = Math.round(pct * 100);
+  var cushC = Math.round(cushion * 100);
+  if (buyC <= 0) return null;
+  var limitC = Math.ceil((buyC * (10000 + bp) + cushC * 10000) / 10000);
+  return limitC / 100;
+}
+</script>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  // Accept "1,37" as well as "1.37" (phone keyboards in some locales).
+  function num(el) {
+    var s = el.value.trim().replace(",", ".");
+    return s === "" ? NaN : Number(s);
+  }
+  function show(el, v) { el.textContent = v === null ? "—" : "$" + v.toFixed(2); }
+
+  function update() {
+    var buy = num($("buy"));
+    var cushionText = $("cushion").value.trim();
+    var cushion = cushionText === "" ? 0 : num($("cushion"));
+    show($("out10"), limitPrice(buy, 10, cushion));
+    show($("out35"), limitPrice(buy, 35, cushion));
+    var on = $("customBtn").getAttribute("aria-pressed") === "true";
+    if (on) {
+      var pct = num($("custom"));
+      $("customTag").textContent = isFinite(pct) ? "+" + pct + "%" : "+?%";
+      show($("outCustom"), limitPrice(buy, pct, cushion));
+    }
+  }
+
+  $("customBtn").addEventListener("click", function () {
+    var on = this.getAttribute("aria-pressed") !== "true";
+    this.setAttribute("aria-pressed", String(on));
+    $("customField").hidden = !on;
+    $("customRow").hidden = !on;
+    if (on) $("custom").focus();
+    update();
+  });
+  ["buy", "cushion", "custom"].forEach(function (id) { $(id).addEventListener("input", update); });
+  update();
+
+  // Save a copy on the phone for offline use. Only on a real web address: skipped when the file is
+  // opened directly or shown inside the Streamlit tab.
+  var local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  try {
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || local)) {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    }
+  } catch (e) { /* sandboxed frame: no offline copy needed */ }
+})();
+</script>
+</body>
+</html>
